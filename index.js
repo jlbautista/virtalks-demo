@@ -1,9 +1,10 @@
-import express from "express";
 import dotenv from "dotenv";
+dotenv.config();
+
+import express from "express";
 import { ingest } from "./ingest.js";
 import { ask } from "./ask.js";
 
-dotenv.config();
 
 const app = express();
 app.use(express.json());
@@ -20,8 +21,8 @@ app.post("/ingest", async (req, res) => {
 
 app.post("/ask", async (req, res) => {
   const { question } = req.body;
-  await ask(question);
-  res.send("OK");
+  const result = await ask(question);
+  res.json(result);
 });
 
 app.listen(3000, () => {
