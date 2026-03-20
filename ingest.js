@@ -2,17 +2,23 @@ import axios from "axios";
 import { load } from "cheerio";
 import { pool } from "./db.js";
 import { GoogleGenAI } from "@google/genai";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";  
+import crypto from "crypto";
+
 
 function toVectorLiteral(values) {
     return `[${values.join(",")}]`;
 }
 
 export async function ingest(url) {
+
+    const safeUrl = encodeURI(url);
+
     const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
     let data;
     try {
-        const response = await axios.get(url, {
+        const response = await axios.get(safeUrl, {
             headers: {
                 "User-Agent": "virtalks-demo/1.0",
                 Accept: "text/html",
@@ -21,7 +27,7 @@ export async function ingest(url) {
         });
         data = response.data;
     } catch (error) {
-        throw new Error(`Error al descargar ${url}: ${error.message}`);
+        throw new Error(`Error al descargar ${safeUrl}: ${error.message}`);
     }
 
     const $ = load(data);
@@ -32,8 +38,15 @@ export async function ingest(url) {
     const text = $("body").text().replace(/\s+/g, " ").trim();
 
     // Fragmentación (Chunks)
-    const chunks = text.match(/(.|[\r\n]){1,1000}/g) || [];
-    const limitedChunks = chunks.slice(0, 20); // Procesamos los primeros 20 para el ejemplo
+    // Fragmentación Inteligente (Recursive Splitter)
+    // Este splitter intenta cortar por párrafos, luego oraciones y al final palabras.
+    const splitter = new RecursiveCharacterTextSplitter({
+        chunkSize: 1500,
+        chunkOverlap: 300, // Solapamos 200 caracteres para no perder contexto entre fragmentos
+    });
+
+    const output = await splitter.createDocuments([text]);
+    const limitedChunks = output.slice(0, 50).map(doc => `Título: ${title}\nURL: ${url}\nCONTENIDO:\n${doc.pageContent}`);
 
     try {
         const batchResponse = await genAI.models.embedContent({
@@ -46,6 +59,7 @@ export async function ingest(url) {
         });
 
         const embeddings = batchResponse.embeddings || [];
+        
 
         if (embeddings.length !== limitedChunks.length) {
             throw new Error("No se generaron embeddings para todos los fragmentos.");
@@ -53,11 +67,22 @@ export async function ingest(url) {
 
         // Guardamos en la base de datos
         for (let i = 0; i < limitedChunks.length; i++) {
+            const content = limitedChunks[i];
             const embeddingVector = toVectorLiteral(embeddings[i].values);
+
+            const checksum = crypto.createHash("sha256").update(content).digest("hex");
+
+            const metadata = {
+                source_url: url,
+                source_title: title,
+                ingested_at: new Date().toISOString()
+            };
+
             await pool.query(
-                `INSERT INTO documents (content, embedding, source_url, source_title)
-                 VALUES ($1, $2::vector, $3, $4)`,
-                [limitedChunks[i], embeddingVector, url, title]
+                `INSERT INTO documents (content, embedding, metadata, checksum)
+                 VALUES ($1, $2::vector, $3, $4)
+                 ON CONFLICT (checksum) DO NOTHING`,
+                [content, embeddingVector, JSON.stringify(metadata), checksum]
             );
         }
 

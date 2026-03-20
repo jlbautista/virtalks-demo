@@ -32,25 +32,65 @@ export async function ask(question) {
 
     const result = await pool.query(
         `
-        SELECT content, source_url, source_title
+        SELECT content, metadata
         FROM documents
-        ORDER BY embedding <-> $1::vector
-        LIMIT 5
+        ORDER BY embedding <=> $1::vector ASC
+        LIMIT 50
         `,
         [queryVector]
     );
+    if (result.rows.length === 0) {
+    console.log("⚠️ No se encontraron fragmentos relevantes en la base de datos.");
+    return {
+        answer: "Lo siento, no encontré información en mis documentos que pueda responder a tu pregunta.",
+        sources: {}
+    };
+    }
+
+    const uniqueTitles = [...new Set(result.rows.map(r => r.metadata.source_title))];
+    
+    const reRankerPrompt = `
+    Pregunta del usuario: "${question}"
+    Lista de documentos encontrados:
+    ${uniqueTitles.map((t, i) => `${i}. ${t}`).join("\n")}
+
+    Indica los números de los documentos (ej: 0, 2) que PROBABLEMENTE contienen la respuesta. 
+    Responde SOLO con los números separados por comas.`;
+
+    const reRankerRes = await genAI.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: reRankerPrompt,
+    });
+    const selectedIndices = (reRankerRes.text || "").split(",").map(n => parseInt(n.trim()));
+    const selectedTitles = selectedIndices.map(i => uniqueTitles[i]);
+
+    // 4. FILTRAR Y LIMITAR (Diversidad)
+    const finalChunks = [];
+    const counts = {};
+
+    for (const row of result.rows) {
+        const title = row.metadata.source_title;
+        // Solo aceptamos si el título fue seleccionado por el Re-Ranker
+        if (selectedTitles.includes(title)) {
+            counts[title] = (counts[title] || 0) + 1;
+            if (counts[title] <= 4) { // Max 4 fragmentos por título seleccionado
+                finalChunks.push(row);
+            }
+        }
+        if (finalChunks.length >= 12) break;
+    }
 
     // construir contexto con referencias numeradas
     let context = "";
     let sourcesMap = {};
 
-    result.rows.forEach((row, index) => {
+    finalChunks.forEach((row, index) => {
         const ref = `[${index + 1}]`;
         context += `${ref} ${row.content}\n\n`;
 
         sourcesMap[ref] = {
-        title: row.source_title,
-        url: row.source_url,
+        title: row.metadata?.source_title,
+        url: row.metadata?.source_url,
         };
     });
 
