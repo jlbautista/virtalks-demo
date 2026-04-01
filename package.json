@@ -21,6 +21,8 @@
   "homepage": "https://github.com/jlbautista/virtalks-demo#readme",
   "dependencies": {
     "@google/genai": "^1.43.0",
+    "@langchain/core": "^1.1.32",
+    "@langchain/textsplitters": "^1.0.1",
     "axios": "^1.13.5",
     "cheerio": "^1.2.0",
     "dotenv": "^17.3.1",
