@@ -8,6 +8,7 @@ import { ask } from "./ask.js";
 
 const app = express();
 app.use(express.json());
+const PORT = Number(process.env.PORT) || 3000;
 
 app.get("/health", (req, res) => {
   res.status(200).send("OK");
@@ -25,6 +26,6 @@ app.post("/ask", async (req, res) => {
   res.json(result);
 });
 
-app.listen(3000, () => {
-  console.log("Servidor en puerto 3000");
+app.listen(PORT, () => {
+  console.log(`Servidor en puerto ${PORT}`);
 });
